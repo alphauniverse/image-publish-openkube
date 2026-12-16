@@ -95,7 +95,7 @@ jobs:
     with:
       image_repo: octop
       context: _external
-      dockerfile: _external/docker/Dockerfile
+      dockerfile: _external/deploy/docker/Dockerfile
       platforms: linux/amd64,linux/arm64
       tag_prefix: octop/
       source_repo: TencentCloud/Octop

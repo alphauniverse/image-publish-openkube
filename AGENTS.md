@@ -25,7 +25,7 @@
   |-------|------|------|
   | `image_repo` | 镜像仓库名（不含用户名） | `mirror-hub` / `octop` |
   | `context` | 构建上下文路径 | `.` / `_external` |
-  | `dockerfile` | Dockerfile 相对**仓库根**的路径（build-push-action 的 `file` 按 GITHUB_WORKSPACE 解析，不相对 context） | `mirror-hub/Dockerfile` / `_external/docker/Dockerfile` |
+  | `dockerfile` | Dockerfile 相对**仓库根**的路径（build-push-action 的 `file` 按 GITHUB_WORKSPACE 解析，不相对 context） | `mirror-hub/Dockerfile` / `_external/deploy/docker/Dockerfile` |
   | `base_image` | 传入的 `BASE_IMAGE` build arg（仅在 Dockerfile 声明 `ARG BASE_IMAGE` 时有效） | `dqzboy/mirror-hub:latest` |
   | `tag_prefix` | 用于从 tag 提取语义版本的前缀 | `mirror-hub/` |
   | `platforms` | 目标平台 | `linux/amd64,linux/arm64` |
@@ -129,7 +129,7 @@ jobs:
       source_ref: ${{ github.event_name == 'schedule' && needs.check-upstream.outputs.upstream_tag || github.event.inputs.<image>_ref || vars.<IMAGE>_REF || 'main' }}
       source_path: _external
       context: _external
-      dockerfile: _external/docker/Dockerfile
+      dockerfile: _external/deploy/docker/Dockerfile
       platforms: linux/amd64,linux/arm64
 ```
 
@@ -219,7 +219,7 @@ docker build -t <image>:test -f Dockerfile .
 ```bash
 git clone --depth 1 https://github.com/owner/repo.git _external
 cd _external
-docker build -t <image>:test -f docker/Dockerfile .
+docker build -t <image>:test -f deploy/docker/Dockerfile .
 ```
 
 ---

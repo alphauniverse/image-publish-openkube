@@ -2,7 +2,7 @@
 
 基于 [TencentCloud/Octop](https://github.com/TencentCloud/Octop) 源码构建的 **自托管 AI 助手平台**镜像。Octop 支持多用户、多 Agent，集成记忆系统、技能市场、远程浏览器/桌面、多 Provider 接入等能力。
 
-> 本镜像**从 Octop 上游源码多阶段构建**，非基于官方预构建镜像覆盖（Octop 目前未发布官方镜像）。构建使用上游仓库 `docker/Dockerfile`，构建上下文为上游仓库根目录。
+> 本镜像**从 Octop 上游源码多阶段构建**，非基于官方预构建镜像覆盖（Octop 目前未发布官方镜像）。构建使用上游仓库 `deploy/docker/Dockerfile`，构建上下文为上游仓库根目录。
 
 ## 目录结构
 
@@ -11,7 +11,7 @@ octop/
 └── README.md          # 本说明（构建配置在 .github/workflows/octop.yml）
 ```
 
-> 与 `mirror-hub/` 不同，本目录**不含 Dockerfile**——构建直接使用上游 Octop 仓库的 `docker/Dockerfile`，源码在构建时由工作流从 `TencentCloud/Octop` checkout 到 `_external/` 目录。
+> 与 `mirror-hub/` 不同，本目录**不含 Dockerfile**——构建直接使用上游 Octop 仓库的 `deploy/docker/Dockerfile`，源码在构建时由工作流从 `TencentCloud/Octop` checkout 到 `_external/` 目录。
 
 ## 镜像行为
 
@@ -63,7 +63,7 @@ git clone https://github.com/TencentCloud/Octop.git /tmp/octop
 cd /tmp/octop
 
 # 2. 用官方 Dockerfile 构建（构建上下文为仓库根）
-docker build -f docker/Dockerfile -t octop-test .
+docker build -f deploy/docker/Dockerfile -t octop-test .
 
 # 3. 运行
 docker run -d -p 8088:8088 \
