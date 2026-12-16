@@ -1,69 +1,60 @@
 name: Build and Push Docker Image (Reusable)
 
-# 可复用工作流：所有镜像目录通过 workflow_call 调用本工作流
-# 共享仓库级 Secrets: DOCKERHUB_USERNAME、DOCKERHUB_TOKEN
-# 调用方需通过 inputs 提供镜像仓库名、构建上下文、Dockerfile 路径等参数
 on:
   workflow_call:
     inputs:
-      # 目标镜像仓库名（不含用户名前缀），如 mirror-hub；将拼接为 DOCKERHUB_USERNAME/image_repo
       image_repo:
         description: "Image repo name (e.g. mirror-hub). Combined as DOCKERHUB_USERNAME/image_repo"
         required: true
         type: string
-      # 构建上下文目录（相对仓库根），如 mirror-hub/
       context:
         description: "Build context directory, e.g. mirror-hub/"
         required: true
         type: string
-      # Dockerfile 路径（相对仓库根），如 mirror-hub/Dockerfile
       dockerfile:
         description: "Dockerfile path, e.g. mirror-hub/Dockerfile"
         required: true
         type: string
-      # 基础镜像，作为 build-arg BASE_IMAGE 传入；留空则使用 Dockerfile 内默认值
       base_image:
         description: "Base image passed as BASE_IMAGE build-arg (optional)"
         required: false
         type: string
         default: ""
-      # 目标平台，默认 amd64 + arm64
       platforms:
         description: "Target platforms"
         required: false
         type: string
         default: "linux/amd64,linux/arm64"
-      # 用于 semver tag 提取的 tag 前缀，如 mirror-hub/v1.0.0 -> 前缀 mirror-hub/
       tag_prefix:
-        description: "Tag prefix for semver extraction, e.g. mirror-hub/"
+        description: "Git tag prefix stripped before semver extraction, e.g. mirror-hub/"
         required: false
         type: string
         default: ""
-      # 额外 build args，每行一个 KEY=VALUE（可选）
       build_args:
         description: "Additional build args, one KEY=VALUE per line (optional)"
         required: false
         type: string
         default: ""
-      # 额外 release tag，同时更新 latest（可选）
       release_tag:
-        description: "Additional release tag. When set, also updates latest (optional)"
+        description: "Additional immutable release tag. Stable releases also update latest (optional)"
         required: false
         type: string
         default: ""
-      # 外部源码仓库（可选），如 TencentCloud/Octop。留空则仅用本仓库代码构建
+      force_rebuild:
+        description: "Rebuild and overwrite immutable release tags"
+        required: false
+        type: boolean
+        default: false
       source_repo:
         description: "External source repo to checkout (e.g. TencentCloud/Octop). Empty = build from this repo only."
         required: false
         type: string
         default: ""
-      # 外部源码的 ref（tag/branch/commit）
       source_ref:
         description: "Ref of external source repo (tag/branch/commit)"
         required: false
         type: string
         default: "main"
-      # 外部源码 checkout 到的路径（相对仓库根）
       source_path:
         description: "Path to checkout external source into"
         required: false
@@ -73,61 +64,168 @@ on:
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: docker-publish-${{ inputs.image_repo }}
+      cancel-in-progress: false
     permissions:
       contents: read
-      packages: write
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
-      - name: Checkout external source (optional)
+      - name: Checkout external source
         if: ${{ inputs.source_repo != '' }}
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ inputs.source_repo }}
           ref: ${{ inputs.source_ref }}
           path: ${{ inputs.source_path }}
+          persist-credentials: false
+
+      - name: Validate Git release tag
+        if: github.ref_type == 'tag'
+        env:
+          GIT_REF_NAME: ${{ github.ref_name }}
+          TAG_PREFIX: ${{ inputs.tag_prefix }}
+        run: |
+          set -euo pipefail
+          if [[ "$GIT_REF_NAME" != "${TAG_PREFIX}v"* ]]; then
+            echo "::error::Expected Git tag prefix: ${TAG_PREFIX}v"
+            exit 1
+          fi
+          VERSION="${GIT_REF_NAME#"$TAG_PREFIX"}"
+          VERSION="${VERSION#v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::Invalid semantic version: $VERSION"
+            exit 1
+          fi
+
+      - name: Resolve external source metadata
+        if: ${{ inputs.source_repo != '' }}
+        id: source
+        env:
+          SOURCE_REPO: ${{ inputs.source_repo }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+          SOURCE_PATH: ${{ inputs.source_path }}
+        run: |
+          set -euo pipefail
+          SOURCE_COMMIT="$(git -C "$SOURCE_PATH" rev-parse HEAD)"
+          VERSION_TAG=""
+          STABLE=false
+          if [ "$SOURCE_REF" = "main" ]; then
+            STABLE=true
+          elif [[ "$SOURCE_REF" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([.-]?[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            VERSION_TAG="${SOURCE_REF#v}"
+            if [[ "$SOURCE_REF" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              STABLE=true
+            fi
+          fi
+          {
+            echo "commit=$SOURCE_COMMIT"
+            echo "short_commit=${SOURCE_COMMIT:0:7}"
+            echo "version_tag=$VERSION_TAG"
+            echo "stable=$STABLE"
+            echo "source_url=https://github.com/$SOURCE_REPO"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Resolve release metadata
+        id: release
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          STABLE=""
+          if [[ "$RELEASE_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            STABLE=true
+          elif [ -n "$RELEASE_TAG" ]; then
+            STABLE=false
+            echo "::notice::Non-stable release $RELEASE_TAG will not update latest"
+          fi
+          echo "stable=$STABLE" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Prepare source ref tag
-        if: ${{ inputs.source_repo != '' && inputs.source_ref != 'main' }}
-        id: source-tag
-        run: |
-          REF="${{ inputs.source_ref }}"
-          # 去掉前导 v（如 v0.9.19 -> 0.9.19）
-          TAG="${REF#v}"
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Extract metadata
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ secrets.DOCKERHUB_USERNAME }}/${{ inputs.image_repo }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ (github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && steps.source.outputs.stable != 'false' && steps.release.outputs.stable != 'false' }}
             type=ref,event=branch
-            type=semver,pattern={{version}},prefix=${{ inputs.tag_prefix }}
-            type=semver,pattern={{major}}.{{minor}},prefix=${{ inputs.tag_prefix }}
-            type=sha,format=short
+            type=semver,pattern={{version}},match=^${{ inputs.tag_prefix }}v(.*)$
+            type=semver,pattern={{major}}.{{minor}},match=^${{ inputs.tag_prefix }}v(.*)$
+            type=sha,format=short,enable=${{ inputs.source_repo == '' }}
             type=raw,value=${{ inputs.release_tag }},enable=${{ inputs.release_tag != '' }}
-            type=raw,value=latest,enable=${{ inputs.release_tag != '' }}
-            # 外部源码模式：将 source_ref 去掉 v 前缀后作为版本 tag（排除 main 等非版本 ref）
-            type=raw,value=${{ steps.source-tag.outputs.tag }},enable=${{ inputs.source_repo != '' && inputs.source_ref != 'main' }}
+            type=raw,value=latest,enable=${{ steps.release.outputs.stable == 'true' }}
+            type=raw,value=${{ steps.source.outputs.version_tag }},enable=${{ github.event_name != 'push' && steps.source.outputs.version_tag != '' }}
+            type=raw,value=src-${{ steps.source.outputs.short_commit }},enable=${{ inputs.source_repo != '' }}
+          labels: |
+            org.opencontainers.image.source=${{ steps.source.outputs.source_url || format('{0}/{1}', github.server_url, github.repository) }}
+            org.opencontainers.image.revision=${{ steps.source.outputs.commit || github.sha }}
+
+      - name: Check immutable release tags
+        id: release-check
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          IMAGE_REPO: ${{ inputs.image_repo }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          SOURCE_TAG: ${{ github.event_name != 'push' && steps.source.outputs.version_tag || '' }}
+          GIT_RELEASE_TAG: ${{ github.ref_type == 'tag' && steps.meta.outputs.version || '' }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild }}
+        run: |
+          set -euo pipefail
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          if [ "$FORCE_REBUILD" = "true" ]; then
+            echo "::warning::Force rebuild enabled; immutable tag checks are bypassed"
+            exit 0
+          fi
+          declare -A checked=()
+          for TAG in "$RELEASE_TAG" "$SOURCE_TAG" "$GIT_RELEASE_TAG"; do
+            if [ -z "$TAG" ] || [ -n "${checked[$TAG]:-}" ]; then
+              continue
+            fi
+            checked[$TAG]=1
+            HTTP_CODE="$(curl --silent --show-error \
+              --connect-timeout 10 --max-time 30 --retry 2 --retry-all-errors \
+              --output /dev/null --write-out "%{http_code}" \
+              -u "$DOCKERHUB_USERNAME:$DOCKERHUB_TOKEN" \
+              "https://hub.docker.com/v2/repositories/$DOCKERHUB_USERNAME/$IMAGE_REPO/tags/$TAG/")"
+            case "$HTTP_CODE" in
+              200)
+                echo "::notice::Release tag $TAG already exists; skipping build. Use force_rebuild to overwrite it."
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+              404)
+                echo "Release tag $TAG is available"
+                ;;
+              *)
+                echo "::error::Docker Hub returned HTTP $HTTP_CODE while checking tag $TAG"
+                exit 1
+                ;;
+            esac
+          done
 
       - name: Login to Docker Hub
-        uses: docker/login-action@v4
+        if: steps.release-check.outputs.skip != 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build and push
-        uses: docker/build-push-action@v7
+        if: steps.release-check.outputs.skip != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: ${{ inputs.context }}
           file: ${{ inputs.dockerfile }}
@@ -135,8 +233,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ inputs.image_repo }}
+          cache-to: type=gha,scope=${{ inputs.image_repo }},mode=max
           build-args: |
             BASE_IMAGE=${{ inputs.base_image }}
             ${{ inputs.build_args }}

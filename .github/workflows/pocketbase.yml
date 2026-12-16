@@ -2,7 +2,6 @@ name: pocketbase
 
 on:
   schedule:
-    # 每天 UTC 00:17 检测上游 release，17 分避开整点资源拥堵
     - cron: "17 0 * * *"
   push:
     branches:
@@ -19,10 +18,16 @@ on:
         description: "PocketBase 版本（如 0.43.1），留空则使用最新 release"
         required: false
         default: ""
+      force_rebuild:
+        description: "覆盖已存在的不可变版本标签"
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
@@ -32,13 +37,15 @@ jobs:
       - name: Resolve PocketBase version
         id: resolve
         env:
-          REQUESTED_VERSION: ${{ github.event.inputs.pocketbase_version }}
+          REQUESTED_VERSION: ${{ inputs.pocketbase_version }}
         run: |
+          set -euo pipefail
           if [ -n "$REQUESTED_VERSION" ]; then
             VERSION="${REQUESTED_VERSION#v}"
           else
             FEED="$RUNNER_TEMP/pocketbase-releases.atom"
-            curl --fail --silent --show-error --retry 3 \
+            curl --fail --silent --show-error --retry 3 --retry-all-errors \
+              --connect-timeout 10 --max-time 60 \
               https://ganigeorgiev.com/meta/pocketbase/pocketbase/releases.atom \
               --output "$FEED"
             LATEST_TAG=$(python3 - "$FEED" <<'PY'
@@ -77,10 +84,13 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           VERSION: ${{ steps.resolve.outputs.version }}
         run: |
+          set -euo pipefail
           echo "Checking if tag $VERSION exists on Docker Hub..."
-          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+          HTTP_CODE="$(curl --silent --show-error \
+            --connect-timeout 10 --max-time 30 --retry 2 --retry-all-errors \
+            --output /dev/null --write-out "%{http_code}" \
             -u "$DOCKERHUB_USERNAME:$DOCKERHUB_TOKEN" \
-            "https://hub.docker.com/v2/repositories/$DOCKERHUB_USERNAME/pocketbase/tags/$VERSION/")
+            "https://hub.docker.com/v2/repositories/$DOCKERHUB_USERNAME/pocketbase/tags/$VERSION/")"
 
           echo "Docker Hub API response: $HTTP_CODE"
           if [ "$HTTP_CODE" = "404" ]; then
@@ -99,7 +109,6 @@ jobs:
     if: github.event_name != 'schedule' || needs.prepare.outputs.should_build == 'true'
     permissions:
       contents: read
-      packages: write
     uses: ./.github/workflows/docker-publish.yml
     with:
       image_repo: pocketbase
@@ -107,7 +116,8 @@ jobs:
       dockerfile: pocketbase/Dockerfile
       platforms: linux/amd64,linux/arm64
       tag_prefix: pocketbase/
-      release_tag: ${{ needs.prepare.outputs.version }}
+      release_tag: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.prepare.outputs.version || '' }}
+      force_rebuild: ${{ inputs.force_rebuild || false }}
       build_args: |
         PB_VERSION=${{ needs.prepare.outputs.version }}
     secrets: inherit

@@ -1,111 +1,72 @@
 # Octop 镜像
 
-基于 [TencentCloud/Octop](https://github.com/TencentCloud/Octop) 源码构建的 **自托管 AI 助手平台**镜像。Octop 支持多用户、多 Agent，集成记忆系统、技能市场、远程浏览器/桌面、多 Provider 接入等能力。
-
-> 本镜像**从 Octop 上游源码多阶段构建**，非基于官方预构建镜像覆盖（Octop 目前未发布官方镜像）。构建使用上游仓库 `deploy/docker/Dockerfile`，构建上下文为上游仓库根目录。
-
-## 目录结构
-
-```
-octop/
-└── README.md          # 本说明（构建配置在 .github/workflows/octop.yml）
-```
-
-> 与 `mirror-hub/` 不同，本目录**不含 Dockerfile**——构建直接使用上游 Octop 仓库的 `deploy/docker/Dockerfile`，源码在构建时由工作流从 `TencentCloud/Octop` checkout 到 `_external/` 目录。
+基于 [TencentCloud/Octop](https://github.com/TencentCloud/Octop) 上游源码，使用其 `deploy/docker/Dockerfile` 构建多架构镜像。本目录不保存上游源码或 Dockerfile。
 
 ## 镜像行为
 
-- **构建方式**：多阶段构建（node:20-slim 前端 + python:3.12-slim 运行时 + Playwright chromium）
-- **暴露端口**：`8088`（HTTP 服务，Web Dashboard + API）
-- **数据卷**：`/data/.octop`（SQLite 数据库、secrets、agents 工作区、日志、venv）
-- **默认账号**：`admin` / `octop`（首次启动初始化，需立即修改）
-- **健康检查**：`GET /api/health`，启动宽限期 90s
+- 前端 Node 20、运行时 Python 3.12，包含 Playwright Chromium
+- 支持 `linux/amd64`、`linux/arm64`
+- 暴露端口 `8088`，数据卷 `/data/.octop`
+- 健康检查 `GET /api/health`
+- 默认账号 `admin`，密码通过 `OCTOP_DEFAULT_PASSWORD` 设置，首次启动后应立即修改
+- OCI `source`、`revision` 和 `src-<short-sha>` 标签记录上游源码，不再误用本仓库 SHA
 
-## 触发条件
+## 上游版本与触发
 
-由 `.github/workflows/octop.yml` 调用共享工作流 `docker-publish.yml` 触发：
+源码 ref 优先级：手动 `octop_ref` > `vars.OCTOP_REF` > `main`。
 
-- 推送到 `main` 分支且修改了 `octop.yml` 或 `docker-publish.yml`
-- 推送 `octop/v*` 格式的 tag（如 `octop/v1.0.0`）
-- 手动触发（workflow_dispatch），可在触发时指定 `octop_ref` 选择上游版本
-- 定时触发（schedule）：每小时（每小时的第 15 分 UTC）自动检测上游最新 tag，若 Docker Hub 尚无该 tag 则构建推送；已存在则跳过
+定时任务每小时第 15 分钟（UTC）执行：
 
-## 上游版本控制
-
-Octop 源码 ref 按以下优先级解析：
-
-| 优先级 | 来源 | 说明 |
-|--------|------|------|
-| 1 | workflow_dispatch 的 `octop_ref` 输入 | 手动触发时指定 |
-| 2 | GitHub Variables `OCTOP_REF` | 仓库级配置，便于无代码改动切换版本 |
-| 3 | `main`（默认） | 跟踪上游最新 |
-
-> 在 GitHub **Settings → Secrets and variables → Actions → Variables** 中添加 `OCTOP_REF`（如 `0.9.13`）即可固定版本。
+1. 通过 `git ls-remote --tags --refs --sort=-v:refname` 获取上游版本 tag。
+2. 查询 Docker Hub 是否已有去 `v` 的对应版本。
+3. 不存在则构建；存在则跳过。
+4. 上游访问失败时任务失败；无版本 tag 时明确跳过。
 
 ## 镜像 Tag 规则
 
-| 触发场景 | source_ref | 生成的镜像 Tag |
-|----------|-----------|---------------|
-| push 到默认分支 | `main` | `latest` + `main` + `<short-sha>` |
-| 推送 tag `octop/v1.2.3` | `main` | `latest` + `main` + `1.2.3` + `1.2` + `<short-sha>` |
-| 手动触发，输入 `v0.9.19` | `v0.9.19` | `latest` + `main` + `v0.9.19` + `<short-sha>` |
-| 手动触发，留空 | `vars.OCTOP_REF` 或 `main` | `latest` + `main` + (版本号) + `<short-sha>` |
-| 定时检测到新 tag `v0.9.20` | `v0.9.20` | `latest` + `main` + `v0.9.20` + `<short-sha>` |
-| 定时检测，无新 tag | - | 跳过，不构建 |
+| 场景 | source_ref | 生成的镜像 Tag |
+|------|------------|----------------|
+| main push | `main` | `latest` + `main` + `src-<short-sha>` |
+| Git tag `octop/v1.2.3` | 按上述优先级 | `1.2.3` + `1.2` + `latest` + `src-<short-sha>` |
+| 手动输入稳定版本 `v0.9.19` | `v0.9.19` | `0.9.19` + `latest` + `main` + `src-<short-sha>` |
+| 手动/定时预发布版本 `v1.0.3b12` | `v1.0.3b12` | `1.0.3b12` + `main` + `src-<short-sha>`，不更新 `latest` |
+| 手动输入非版本 branch/commit | 对应 ref | `main` + `src-<short-sha>`，不生成伪版本标签 |
+| 定时检测无新版本 | - | 跳过 |
+
+上述 `latest` 以工作流运行在默认分支为前提。已有上游版本或 Git release 版本默认跳过；手动触发可启用 `force_rebuild` 覆盖。相同镜像的构建串行执行。
 
 ## 本地验证
 
-由于源码在外部仓库，本地验证需先 clone Octop：
-
 ```bash
-# 1. 克隆 Octop 源码
-git clone https://github.com/TencentCloud/Octop.git /tmp/octop
+git clone --depth 1 https://github.com/TencentCloud/Octop.git /tmp/octop
 cd /tmp/octop
+docker build -f deploy/docker/Dockerfile -t octop:test .
 
-# 2. 用官方 Dockerfile 构建（构建上下文为仓库根）
-docker build -f deploy/docker/Dockerfile -t octop-test .
-
-# 3. 运行
-docker run -d -p 8088:8088 \
+docker run -d --name octop \
+  -p 8088:8088 \
   -v octop-data:/data/.octop \
   -e HOME=/data \
-  -e OCTOP_DEFAULT_PASSWORD=changeme \
-  octop-test
+  -e OCTOP_DEFAULT_PASSWORD='replace-with-a-strong-password' \
+  octop:test
 
-# 4. 访问 http://localhost:8088 ，默认账号 admin / changeme
+curl --fail http://localhost:8088/api/health
 ```
 
-## 运行配置（关键环境变量）
+## 运行配置
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `OCTOP_PORT` | `8088` | HTTP 监听端口 |
+| `OCTOP_PORT` | `8088` | HTTP 端口 |
 | `OCTOP_ADMIN_USERNAME` | `admin` | 首次启动管理员用户名 |
-| `OCTOP_DEFAULT_PASSWORD` | `octop` | 首次启动管理员密码 |
+| `OCTOP_DEFAULT_PASSWORD` | `octop` | 首次启动管理员密码，部署时必须修改 |
 | `OCTOP_ADMIN_DISPLAY_NAME` | `Admin` | 管理员显示名 |
-| `HOME` | `/data` | 容器 HOME 目录，使 `~/.octop` 映射到数据卷 |
+| `HOME` | `/data` | 使 `~/.octop` 落入数据卷 |
 | `OCTOP_LOG_LEVEL` | `info` | 日志级别 |
 
-## 数据持久化
+数据目录 `/data/.octop` 包含 SQLite、secrets、agents 工作区、日志和 venv，必须持久化。
 
-容器内数据目录 `/data/.octop`（即 `~/.octop/`）：
+## 构建注意事项
 
-```
-~/.octop/
-├── octop.db              # SQLite — 用户、Agent、频道、定时任务
-├── secrets/              # JWT secret、频道 token
-├── agents/<agent_id>/    # 各 Agent 工作区（SOUL.md、skills 等）
-├── logs/                 # 运行日志
-└── venv/                 # uv 管理的 Python 环境
-```
-
-部署时通过 `-v octop-data:/data/.octop` 持久化，容器重建后数据不丢失。
-
-## 注意事项
-
-- 构建 `linux/amd64` + `linux/arm64` 双架构：Octop 含 Playwright chromium，多架构构建耗时显著（首次约 20-30 分钟，GHA 缓存命中后约 8-12 分钟）
-- arm64 上 Playwright chromium 由官方支持，但构建较 amd64 更慢；如遇 arm64 兼容问题可临时在 `octop.yml` 中将 `platforms` 改回 `linux/amd64`
-- 上游 Dockerfile 支持国内加速 build-arg（`PIP_INDEX_URL` / `NPM_REGISTRY` / `APT_MIRROR`），当前工作流未传入（GitHub Actions runner 在海外，无需加速）；如需国内构建可扩展 `docker-publish.yml` 的 build-args
-- 目标镜像名由 `DOCKERHUB_USERNAME` secret 拼接为 `<USERNAME>/octop`（详见仓库根目录 README）
-- 定时检测依赖 Docker Hub API 查重：通过 `https://hub.docker.com/v2/repositories/<USERNAME>/octop/tags/<tag>/` 返回 HTTP 404 判定 tag 不存在。API 异常时保守触发构建，不会漏发
-- 上游无 tag 时（如纯 branch 仓库），定时检测跳过构建，退化为手动触发
+- Playwright Chromium 使多架构构建耗时较长；共享工作流设置 90 分钟超时，并按 `octop` 隔离 GHA 缓存。
+- arm64 兼容性由真实发布构建验证；若上游不兼容，可在 caller 临时改为 `linux/amd64`。
+- 上游 Dockerfile 支持 `PIP_INDEX_URL`、`NPM_REGISTRY`、`APT_MIRROR`，可通过共享工作流的 `build_args` 按需传入。

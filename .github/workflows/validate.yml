@@ -1,0 +1,127 @@
+name: validate
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+      - "mirror-hub/**"
+      - "octop/**"
+      - "pocketbase/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install ShellCheck
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes shellcheck
+
+      - name: Lint workflows and embedded shell
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.10 .github/workflows/*.yml
+
+      - name: Lint Dockerfiles
+        run: |
+          set -euo pipefail
+          for DOCKERFILE in mirror-hub/Dockerfile pocketbase/Dockerfile; do
+            docker run --rm -i hadolint/hadolint:v2.14.0 \
+              --ignore DL3018 < "$DOCKERFILE"
+          done
+
+  metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - prefix: mirror-hub/
+            tag: mirror-hub/v1.2.3
+          - prefix: octop/
+            tag: octop/v1.2.3
+          - prefix: pocketbase/
+            tag: pocketbase/v1.2.3
+    steps:
+      - name: Extract prefixed release metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: example/app
+          tags: |
+            type=semver,pattern={{version}},value=${{ matrix.tag }},match=^${{ matrix.prefix }}v(.*)$
+            type=semver,pattern={{major}}.{{minor}},value=${{ matrix.tag }},match=^${{ matrix.prefix }}v(.*)$
+
+      - name: Verify release tags
+        env:
+          ACTUAL: ${{ steps.meta.outputs.tag-names }}
+        run: |
+          set -euo pipefail
+          EXPECTED="$(printf '1.2.3\n1.2\nlatest')"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            printf 'Expected:\n%s\nActual:\n%s\n' "$EXPECTED" "$ACTUAL"
+            exit 1
+          fi
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: mirror-hub
+            port: 5000
+            health_path: /v2/
+            build_args: ""
+          - image: pocketbase
+            port: 8080
+            health_path: /api/health
+            build_args: PB_VERSION=0.43.1
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build test image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: ${{ matrix.image }}/
+          file: ${{ matrix.image }}/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ matrix.image }}:test
+          build-args: ${{ matrix.build_args }}
+
+      - name: Verify container health endpoint
+        env:
+          IMAGE: ${{ matrix.image }}
+          PORT: ${{ matrix.port }}
+          HEALTH_PATH: ${{ matrix.health_path }}
+        run: |
+          set -euo pipefail
+          trap 'docker rm --force test-image >/dev/null 2>&1 || true' EXIT
+          docker run --detach --name test-image \
+            --publish "127.0.0.1:$PORT:$PORT" "$IMAGE:test"
+          for ATTEMPT in {1..30}; do
+            if curl --fail --silent --show-error \
+              --connect-timeout 2 --max-time 5 \
+              "http://127.0.0.1:$PORT$HEALTH_PATH"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs test-image
+          exit 1

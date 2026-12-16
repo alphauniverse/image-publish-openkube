@@ -1,99 +1,104 @@
 # Docker 镜像构建仓库
 
-集中管理多个自定义 Docker 镜像的构建配置，每个镜像一个子目录，共享 GitHub Secrets 推送到 Docker Hub。
+集中管理多个 Docker 镜像的构建配置，通过 GitHub Actions 构建多架构镜像并推送到 Docker Hub。共享工作流统一处理源码 checkout、版本标签、发布查重、缓存和 OCI 元数据。
 
 ## 目录结构
 
-```
+```text
 .
-├── .github/workflows/
-│   ├── docker-publish.yml    # 可复用共享工作流（workflow_call，支持本仓库/外部源码）
-│   ├── mirror-hub.yml        # mirror-hub 镜像调用工作流（本仓库源码）
-│   ├── octop.yml             # octop 镜像调用工作流（外部源码 TencentCloud/Octop）
-│   └── pocketbase.yml        # pocketbase 镜像调用工作流（每日检测上游 release）
-├── mirror-hub/               # 镜像 1：Docker Hub 代理缓存 registry
-│   ├── Dockerfile
-│   ├── config.yml
-│   └── README.md
-├── octop/                    # 镜像 2：自托管 AI 助手（外部源码，仅含说明）
-│   └── README.md
-├── pocketbase/               # 镜像 3：PocketBase（上游预编译二进制）
-│   ├── Dockerfile
-│   └── README.md
-└── <其他镜像>/               # 未来新增镜像，结构同上
-    ├── Dockerfile
-    └── README.md
+├── .github/
+│   ├── dependabot.yml          # Actions 与 Docker 基础镜像更新
+│   └── workflows/
+│       ├── docker-publish.yml  # 可复用发布工作流
+│       ├── validate.yml        # PR 静态检查、标签测试和容器冒烟测试
+│       ├── mirror-hub.yml
+│       ├── octop.yml
+│       └── pocketbase.yml
+├── mirror-hub/                 # 官方 Registry + Docker Hub 代理配置
+├── octop/                      # 外部源码 TencentCloud/Octop 的构建说明
+└── pocketbase/                 # 带 SHA256 校验的 PocketBase 二进制镜像
 ```
 
 ## 共享 Secrets / Variables
 
-在 GitHub 仓库 **Settings → Secrets and variables → Actions** 中配置一次，所有镜像工作流共享。
+在仓库 **Settings → Secrets and variables → Actions** 中配置。
 
-### Secrets（敏感信息，加密存储）
+### Secrets
 
 | 名称 | 说明 |
 |------|------|
-| `DOCKERHUB_USERNAME` | Docker Hub 用户名（用于拼接镜像名 `<USERNAME>/<repo>`） |
-| `DOCKERHUB_TOKEN` | Docker Hub Access Token（在 Docker Hub → Account Settings → Security 创建，不要用密码） |
+| `DOCKERHUB_USERNAME` | Docker Hub 用户名，同时用于拼接镜像名 `<USERNAME>/<repo>` |
+| `DOCKERHUB_TOKEN` | Docker Hub Access Token，用于登录及查询已有版本标签 |
 
-### Variables（非敏感，明文）
-
-外部源码镜像可选配置上游版本 Variable：
+### Variables
 
 | 名称 | 说明 | 示例 |
 |------|------|------|
-| `OCTOP_REF` | octop 上游源码 ref（tag/branch/commit），未配置则用 `main` | `0.9.13` |
+| `OCTOP_REF` | 可选的 Octop 上游 ref，优先级低于手动输入，未配置则为 `main` | `v1.0.3b12` |
 
-> 镜像名由 `DOCKERHUB_USERNAME` secret 自动拼接为 `<USERNAME>/<repo>`，无需为每个镜像单独配置。改用户名只需更新该 secret 值。
+## 新增镜像
 
-## 新增镜像步骤
+### 模式 A：本仓库源码
 
-### 模式 A：本仓库源码（如 mirror-hub）
+参考 `mirror-hub/` 和 `.github/workflows/mirror-hub.yml`：
 
-1. 在仓库根创建子目录（如 `my-nginx/`），放入 `Dockerfile` 和所需文件
-2. 复制 `.github/workflows/mirror-hub.yml` 为 `.github/workflows/my-nginx.yml`，修改：
-   - `name: my-nginx`
-   - `paths` 监听改为 `my-nginx/**` 和 `.github/workflows/my-nginx.yml`
-   - `tags` 改为 `my-nginx/v*`
-   - `image_repo` 改为 `my-nginx`（与 DOCKERHUB_USERNAME secret 拼接为 `<USERNAME>/my-nginx`）
-   - `context` / `dockerfile` / `base_image` / `tag_prefix` 按需调整
-3. 推送即可触发构建
+1. 创建 `<image>/Dockerfile`、构建所需文件和 README。
+2. 复制 caller 工作流，修改 `name`、路径监听、Git tag 前缀、`image_repo`、`context`、`dockerfile` 和 `tag_prefix`。
+3. 如需自动更新 `latest` 之外的上游版本标签，参考 PocketBase 的 `release_tag`。
+4. 在 `validate.yml` 的构建矩阵中加入镜像和健康检查。
+5. 提交到 PR，确认 `validate` 通过后合并。
 
-### 模式 B：外部源码（如 octop）
+### 模式 B：外部仓库源码
 
-适用于源码在另一个 Git 仓库、无官方预构建镜像的场景。构建时由工作流从外部仓库 checkout 源码。
+参考 `octop/` 和 `.github/workflows/octop.yml`。复制后除常规参数外，还必须替换：
 
-1. 在仓库根创建子目录（如 `my-app/`），放入 `README.md` 说明（无需 Dockerfile，使用上游的）
-2. 复制 `.github/workflows/octop.yml` 为 `.github/workflows/my-app.yml`，修改：
-   - `name: my-app`
-   - `tags` 改为 `my-app/v*`
-   - `image_repo` 改为 `my-app`（与 DOCKERHUB_USERNAME secret 拼接为 `<USERNAME>/my-app`）
-   - `source_repo` 改为外部仓库（如 `owner/repo`）
-   - `source_ref` 改为 `${{ github.event.inputs.xxx || vars.MY_APP_REF || 'main' }}`
-   - `context` / `dockerfile` 指向 checkout 目录（如 `_external` / `_external/path/to/Dockerfile`）
-   - `platforms` / `tag_prefix` 按需调整
-3. （可选）在 GitHub Variables 中添加 `MY_APP_REF` 固定上游版本
-4. 推送或手动触发即可构建
+- `source_repo` 和 check-upstream 中的 `TencentCloud/Octop`
+- Docker Hub 查询 URL 中的 `/octop/`
+- 手动输入 `octop_ref`、Variable `OCTOP_REF` 及其表达式
+- Git tag 前缀、路径监听和 `tag_prefix`
 
-## 工作流设计
+定时任务依赖 `check-upstream` 两阶段 job，不能只保留 `call-docker-publish`。上游没有版本 tag 时跳过；访问上游失败则任务失败，避免把网络故障误判为无版本。
 
-- **`docker-publish.yml`**：可复用工作流（`workflow_call`），封装 checkout、多架构、tag 生成、推送、缓存逻辑；支持本仓库源码与外部源码（通过 `source_repo` input 控制，留空则仅用本仓库代码），并可通过 `build_args` 和 `release_tag` 传入额外构建参数和版本标签
-- **`<镜像名>.yml`**：每个镜像一个轻量调用文件，只负责监听路径和传参，通过 `secrets: inherit` 共享 Secrets
+## 发布与标签规则
 
-## 通用 Tag 规则
+共享工作流通过 `match=` 从 `<image>/v1.2.3` 提取 semver，不再使用 `prefix=` 剥离前缀。
 
-| 触发场景 | 生成的 Tag |
-|----------|-----------|
-| push 到默认分支 | `latest` + 分支名 |
-| 推送 tag `<镜像>/v1.2.3` | `1.2.3` + `1.2` |
-| 任意 commit | `<short-sha>` |
+| 触发场景 | 主要镜像 Tag |
+|----------|--------------|
+| push 到默认分支 | `latest` + `main` + `sha-<short-sha>`；外部源码使用 `src-<short-sha>` |
+| 推送稳定 Git tag `<image>/v1.2.3` | `1.2.3` + `1.2` + `latest` + SHA 标签，不生成 `main` |
+| 推送预发布 Git tag | 完整预发布版本 + SHA 标签，不更新 `latest` |
+| 手动/定时构建稳定上游版本 | 去 `v` 的上游版本 + `latest` + `main` + SHA 标签 |
+| 手动/定时构建预发布上游版本 | 去 `v` 的上游版本 + `main` + SHA 标签，不更新 `latest` |
+| 外部源码使用非版本 branch/commit | `main` + `src-<short-sha>`，不生成伪版本标签 |
 
-## 本地验证
+补充规则：
 
-每个镜像目录的 README 中有对应的本地构建命令。
+- PocketBase 普通 main push 只更新 `latest`、`main` 和 SHA 标签；定时或手动 release 才发布上游版本标签。
+- 外部镜像的 SHA 标签和 OCI `source`、`revision` 均指向上游源码；本仓库镜像使用本仓库 commit。
+- `release_tag`、上游版本和 Git release 版本视为不可变标签。已存在时默认跳过构建，Docker Hub 查询异常时发布失败。
+- 三个镜像的手动触发都提供 `force_rebuild`，只有显式启用才覆盖不可变标签。
+- 同一镜像的发布串行执行且不自动取消，避免并发覆盖 `latest` 或重复发布。
+- 预发布版本不更新 `latest`。
 
-- **本仓库源码镜像**（如 mirror-hub）：
-  ```bash
-  docker build -t <image-name>:test -f <dir>/Dockerfile <dir>/
-  ```
-- **外部源码镜像**（如 octop）：需先 clone 外部源码，再以其仓库根为上下文构建，详见各镜像 README
+## 安全与可复现性
+
+- GitHub Actions 固定完整 commit SHA，由 Dependabot 定期更新。
+- mirror-hub 使用固定 digest 的官方 `registry:3.1.4`；PocketBase 使用固定 digest 的 Alpine。
+- PocketBase 下载 zip 后必须匹配同版本 `checksums.txt` 中的 SHA256。
+- checkout 不保留 GitHub 凭据，发布权限仅保留 `contents: read`。
+- GHA 构建缓存按 `image_repo` 隔离。
+- mirror-hub 默认关闭删除 API 和宽松 CORS；公网部署应按其 README 启用认证。
+
+## 本地与 CI 验证
+
+```bash
+# 工作流及内嵌 shell 静态检查
+go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.10 .github/workflows/*.yml
+
+# 本仓库镜像构建
+docker build -t mirror-hub:test -f mirror-hub/Dockerfile mirror-hub/
+docker build --build-arg PB_VERSION=0.43.1 -t pocketbase:test -f pocketbase/Dockerfile pocketbase/
+```
+
+`validate.yml` 在相关 PR 上自动执行 actionlint、ShellCheck、hadolint、三个镜像前缀的标签生成断言，以及 mirror-hub、PocketBase 的 amd64 构建和真实健康端点检查。Octop 的多架构构建由发布工作流验证。
