@@ -31,9 +31,10 @@ RUN set -eux; \
     if [ -z "$EXPECTED" ]; then \
         echo "Checksum not found for $ARCHIVE"; exit 1; \
     fi; \
-    printf '%s  %s\n' "$EXPECTED" /tmp/pb.zip | sha256sum -c -; \
+    printf '%s  %s\n' "$EXPECTED" /tmp/pb.zip > /tmp/pb.sha256; \
+    sha256sum -c /tmp/pb.sha256; \
     unzip /tmp/pb.zip -d /pb/; \
-    rm /tmp/pb.zip /tmp/checksums.txt; \
+    rm /tmp/pb.zip /tmp/checksums.txt /tmp/pb.sha256; \
     addgroup -S pocketbase; \
     adduser -S -D -H -G pocketbase pocketbase; \
     mkdir -p /pb/pb_data; \
