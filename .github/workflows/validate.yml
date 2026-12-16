@@ -35,8 +35,8 @@ jobs:
         run: |
           set -euo pipefail
           for DOCKERFILE in mirror-hub/Dockerfile pocketbase/Dockerfile; do
-            docker run --rm -i hadolint/hadolint:v2.14.0 \
-              --ignore DL3018 < "$DOCKERFILE"
+            docker run --rm -i hadolint/hadolint:v2.14.0@sha256:27086352fd5e1907ea2b934eb1023f217c5ae087992eb59fde121dce9c9ff21e \
+              hadolint --ignore DL3018 < "$DOCKERFILE"
           done
 
   metadata:
