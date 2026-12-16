@@ -39,6 +39,18 @@ on:
         required: false
         type: string
         default: ""
+      # 额外 build args，每行一个 KEY=VALUE（可选）
+      build_args:
+        description: "Additional build args, one KEY=VALUE per line (optional)"
+        required: false
+        type: string
+        default: ""
+      # 额外 release tag，同时更新 latest（可选）
+      release_tag:
+        description: "Additional release tag. When set, also updates latest (optional)"
+        required: false
+        type: string
+        default: ""
       # 外部源码仓库（可选），如 TencentCloud/Octop。留空则仅用本仓库代码构建
       source_repo:
         description: "External source repo to checkout (e.g. TencentCloud/Octop). Empty = build from this repo only."
@@ -103,6 +115,8 @@ jobs:
             type=semver,pattern={{version}},prefix=${{ inputs.tag_prefix }}
             type=semver,pattern={{major}}.{{minor}},prefix=${{ inputs.tag_prefix }}
             type=sha,format=short
+            type=raw,value=${{ inputs.release_tag }},enable=${{ inputs.release_tag != '' }}
+            type=raw,value=latest,enable=${{ inputs.release_tag != '' }}
             # 外部源码模式：将 source_ref 去掉 v 前缀后作为版本 tag（排除 main 等非版本 ref）
             type=raw,value=${{ steps.source-tag.outputs.tag }},enable=${{ inputs.source_repo != '' && inputs.source_ref != 'main' }}
 
@@ -125,3 +139,4 @@ jobs:
           cache-to: type=gha,mode=max
           build-args: |
             BASE_IMAGE=${{ inputs.base_image }}
+            ${{ inputs.build_args }}

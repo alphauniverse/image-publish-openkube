@@ -1,0 +1,95 @@
+name: pocketbase
+
+on:
+  schedule:
+    # 每天 UTC 00:17 检测上游 release，17 分避开整点资源拥堵
+    - cron: "17 0 * * *"
+  push:
+    branches:
+      - main
+    paths:
+      - "pocketbase/**"
+      - ".github/workflows/pocketbase.yml"
+      - ".github/workflows/docker-publish.yml"
+    tags:
+      - "pocketbase/v*"
+  workflow_dispatch:
+    inputs:
+      pocketbase_version:
+        description: "PocketBase 版本（如 0.40.6），留空则使用最新 release"
+        required: false
+        default: ""
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      should_build: ${{ steps.check.outputs.should_build }}
+    steps:
+      - name: Resolve PocketBase version
+        id: resolve
+        env:
+          REQUESTED_VERSION: ${{ github.event.inputs.pocketbase_version }}
+        run: |
+          if [ -n "$REQUESTED_VERSION" ]; then
+            VERSION="${REQUESTED_VERSION#v}"
+          else
+            LATEST_TAG=$(curl --fail --silent --show-error --retry 3 \
+              https://api.github.com/repos/pocketbase/pocketbase/releases/latest \
+              | jq -er '.tag_name')
+            VERSION="${LATEST_TAG#v}"
+          fi
+
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid PocketBase version: $VERSION"
+            exit 1
+          fi
+
+          echo "PocketBase version: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Check Docker Hub for existing release
+        if: github.event_name == 'schedule'
+        id: check
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          echo "Checking if tag $VERSION exists on Docker Hub..."
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+            -u "$DOCKERHUB_USERNAME:$DOCKERHUB_TOKEN" \
+            "https://hub.docker.com/v2/repositories/$DOCKERHUB_USERNAME/pocketbase/tags/$VERSION/")
+
+          echo "Docker Hub API response: $HTTP_CODE"
+          if [ "$HTTP_CODE" = "404" ]; then
+            echo "Tag $VERSION not found on Docker Hub, will build"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          elif [ "$HTTP_CODE" = "200" ]; then
+            echo "Tag $VERSION already exists on Docker Hub, skipping build"
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Unexpected Docker Hub API response: $HTTP_CODE, proceeding with build"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: prepare
+    if: github.event_name != 'schedule' || needs.prepare.outputs.should_build == 'true'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker-publish.yml
+    with:
+      image_repo: pocketbase
+      context: pocketbase/
+      dockerfile: pocketbase/Dockerfile
+      platforms: linux/amd64,linux/arm64
+      tag_prefix: pocketbase/
+      release_tag: ${{ needs.prepare.outputs.version }}
+      build_args: |
+        PB_VERSION=${{ needs.prepare.outputs.version }}
+    secrets: inherit

@@ -9,12 +9,16 @@
 ├── .github/workflows/
 │   ├── docker-publish.yml    # 可复用共享工作流（workflow_call，支持本仓库/外部源码）
 │   ├── mirror-hub.yml        # mirror-hub 镜像调用工作流（本仓库源码）
-│   └── octop.yml             # octop 镜像调用工作流（外部源码 TencentCloud/Octop）
+│   ├── octop.yml             # octop 镜像调用工作流（外部源码 TencentCloud/Octop）
+│   └── pocketbase.yml        # pocketbase 镜像调用工作流（每日检测上游 release）
 ├── mirror-hub/               # 镜像 1：Docker Hub 代理缓存 registry
 │   ├── Dockerfile
 │   ├── config.yml
 │   └── README.md
 ├── octop/                    # 镜像 2：自托管 AI 助手（外部源码，仅含说明）
+│   └── README.md
+├── pocketbase/               # 镜像 3：PocketBase（上游预编译二进制）
+│   ├── Dockerfile
 │   └── README.md
 └── <其他镜像>/               # 未来新增镜像，结构同上
     ├── Dockerfile
@@ -73,7 +77,7 @@
 
 ## 工作流设计
 
-- **`docker-publish.yml`**：可复用工作流（`workflow_call`），封装 checkout、多架构、tag 生成、推送、缓存逻辑；支持本仓库源码与外部源码（通过 `source_repo` input 控制，留空则仅用本仓库代码）
+- **`docker-publish.yml`**：可复用工作流（`workflow_call`），封装 checkout、多架构、tag 生成、推送、缓存逻辑；支持本仓库源码与外部源码（通过 `source_repo` input 控制，留空则仅用本仓库代码），并可通过 `build_args` 和 `release_tag` 传入额外构建参数和版本标签
 - **`<镜像名>.yml`**：每个镜像一个轻量调用文件，只负责监听路径和传参，通过 `secrets: inherit` 共享 Secrets
 
 ## 通用 Tag 规则

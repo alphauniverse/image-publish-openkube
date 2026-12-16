@@ -27,6 +27,8 @@
   | `context` | 构建上下文路径 | `.` / `_external` |
   | `dockerfile` | Dockerfile 相对**仓库根**的路径（build-push-action 的 `file` 按 GITHUB_WORKSPACE 解析，不相对 context） | `mirror-hub/Dockerfile` / `_external/deploy/docker/Dockerfile` |
   | `base_image` | 传入的 `BASE_IMAGE` build arg（仅在 Dockerfile 声明 `ARG BASE_IMAGE` 时有效） | `dqzboy/mirror-hub:latest` |
+  | `build_args` | 额外 build args，每行一个 `KEY=VALUE`（可选） | `PB_VERSION=0.40.6` |
+  | `release_tag` | 额外 release tag，设置时同时更新 `latest`（可选） | `0.40.6` |
   | `tag_prefix` | 用于从 tag 提取语义版本的前缀 | `mirror-hub/` |
   | `platforms` | 目标平台 | `linux/amd64,linux/arm64` |
   | `source_repo` | 外部源码仓库（可选） | `TencentCloud/Octop` |
@@ -161,6 +163,7 @@ jobs:
 - **默认分支 push**：`latest`, `<branch-name>`
 - **语义化 tag push**（如 `<image>/v1.2.3`）：`1.2.3`, `1.2`（未配置 major-only 模式，不会生成 `1`）
 - **任意 commit push**：`<short-sha>`
+- **指定 `release_tag`**：额外生成该版本 tag 并更新 `latest`，适用于 PocketBase 等上游二进制 release
 - **外部源码模式**（`source_repo` 非空且 `source_ref` 非 `main`）：额外生成 `<source_ref>` 去 `v` 前缀的版本 tag（如 `v0.9.19` → `0.9.19`），由 `docker-publish.yml` 的 "Prepare source ref tag" 步骤实现
 
 > Caller 通过 `tag_prefix` 告诉 metadata-action 如何剥离前缀。
@@ -183,6 +186,7 @@ jobs:
 
 - `mirror-hub` 默认双架构 `linux/amd64,linux/arm64`。
 - `octop` 当前双架构，但因包含 Playwright chromium，arm64 兼容性需 CI 验证。
+- `pocketbase` 默认双架构，通过 Docker 内置 `TARGETARCH` 选择上游对应的预编译二进制。
 - 若某镜像 arm64 构建失败，可在该 caller 中显式指定 `platforms: linux/amd64`。
 
 ### 6.4 BASE_IMAGE build-arg 警告
@@ -202,6 +206,12 @@ jobs:
 2. **call-docker-publish job**：仅在检测到新 tag 时调用共享工作流，`source_ref` 设为上游最新 tag
 
 API 异常时保守触发构建（不漏发）。上游无 tag 时跳过。
+
+### 6.6 PocketBase release 定时触发
+
+`pocketbase.yml` 每天 UTC 00:17 通过 GitHub Releases API 获取最新正式版本，并查询 Docker Hub 对应版本 tag。tag 不存在才构建；已存在则跳过；API 异常时保守触发构建。手动触发可通过 `pocketbase_version` 指定版本，留空则使用最新 release。
+
+该镜像使用本仓库 Dockerfile（模式 A），但构建内容来自上游预编译二进制，不需要 checkout 外部源码。版本通过共享工作流的 `build_args` 传入 `PB_VERSION`，并通过 `release_tag` 生成版本 tag 和更新 `latest`。
 
 ---
 
