@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       pocketbase_version:
-        description: "PocketBase 版本（如 0.40.6），留空则使用最新 release"
+        description: "PocketBase 版本（如 0.43.1），留空则使用最新 release"
         required: false
         default: ""
 
@@ -37,9 +37,27 @@ jobs:
           if [ -n "$REQUESTED_VERSION" ]; then
             VERSION="${REQUESTED_VERSION#v}"
           else
-            LATEST_TAG=$(curl --fail --silent --show-error --retry 3 \
-              https://api.github.com/repos/pocketbase/pocketbase/releases/latest \
-              | jq -er '.tag_name')
+            FEED="$RUNNER_TEMP/pocketbase-releases.atom"
+            curl --fail --silent --show-error --retry 3 \
+              https://ganigeorgiev.com/meta/pocketbase/pocketbase/releases.atom \
+              --output "$FEED"
+            LATEST_TAG=$(python3 - "$FEED" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse(sys.argv[1]).getroot()
+          ns = {"atom": "http://www.w3.org/2005/Atom"}
+          for entry in root.findall("atom:entry", ns):
+              category = entry.find("atom:category", ns)
+              if category is None or category.get("term") != "default":
+                  continue
+              title = entry.findtext("atom:title", default="", namespaces=ns)
+              print(title.removesuffix(" release").strip())
+              break
+          else:
+              raise SystemExit("No release found in the default channel")
+          PY
+            )
             VERSION="${LATEST_TAG#v}"
           fi
 

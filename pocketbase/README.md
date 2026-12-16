@@ -1,6 +1,6 @@
 # PocketBase 镜像
 
-基于 [PocketBase 官方生产部署文档](https://pocketbase.io/docs/going-to-production/#using-docker)中的 Docker 示例构建。镜像使用 Alpine，并从上游 GitHub Release 下载指定版本的预编译二进制文件，支持 `linux/amd64` 和 `linux/arm64`。
+基于 [PocketBase 官方生产部署文档](https://pocketbase.io/docs/going-to-production/#using-docker)中的 Docker 示例构建。镜像使用 Alpine，并从上游 [PocketBase Release 站点](https://ganigeorgiev.com/pocketbase/pocketbase/releases)下载指定版本的预编译二进制文件，支持 `linux/amd64` 和 `linux/arm64`。
 
 ## 目录结构
 
@@ -17,7 +17,7 @@ pocketbase/
 - 工作目录：`/pb`
 - 以非 root 用户 `pocketbase` 运行
 - 启动命令：`/pb/pocketbase serve --http=0.0.0.0:8080`
-- 可通过 build-arg `PB_VERSION` 指定 PocketBase 版本；Dockerfile 默认版本为 `0.40.6`，CI 会显式传入解析后的版本
+- 可通过 build-arg `PB_VERSION` 指定 PocketBase 版本；Dockerfile 默认版本为 `0.43.1`，CI 会显式传入解析后的版本
 
 ## 触发条件
 
@@ -28,7 +28,7 @@ pocketbase/
 - 手动触发（`workflow_dispatch`），可输入 `pocketbase_version` 指定版本，留空则使用最新 release
 - 每天 UTC 00:17 定时检测上游最新正式 release
 
-定时任务通过 GitHub API 获取 `pocketbase/pocketbase` 的最新 release，再查询 Docker Hub 是否已有对应版本 tag：
+定时任务通过上游 Atom feed 获取 `pocketbase/pocketbase` 默认频道的最新 release，再查询 Docker Hub 是否已有对应版本 tag：
 
 - 对应 tag 不存在：构建并推送新版本及 `latest`
 - 对应 tag 已存在：跳过构建
@@ -41,7 +41,7 @@ pocketbase/
 | push 到默认分支 | 最新 release 版本 + `latest` + `main` + `<short-sha>` |
 | 推送 tag `pocketbase/v1.2.3` | 最新 release 版本 + `latest` + `main` + `1.2.3` + `1.2` + `<short-sha>` |
 | 手动触发 | 指定或最新 release 版本 + `latest` + `main` + `<short-sha>` |
-| 定时检测到新版本 `0.40.6` | `0.40.6` + `latest` + `<short-sha>` |
+| 定时检测到新版本 `0.43.1` | `0.43.1` + `latest` + `<short-sha>` |
 | 定时检测，无新版本 | 跳过，不构建 |
 
 目标镜像名为 `<DOCKERHUB_USERNAME>/pocketbase`。
@@ -51,7 +51,7 @@ pocketbase/
 ```bash
 # 在仓库根目录执行；可按需修改版本
 docker build \
-  --build-arg PB_VERSION=0.40.6 \
+  --build-arg PB_VERSION=0.43.1 \
   -t pocketbase:test \
   -f pocketbase/Dockerfile pocketbase/
 

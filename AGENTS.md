@@ -27,8 +27,8 @@
   | `context` | 构建上下文路径 | `.` / `_external` |
   | `dockerfile` | Dockerfile 相对**仓库根**的路径（build-push-action 的 `file` 按 GITHUB_WORKSPACE 解析，不相对 context） | `mirror-hub/Dockerfile` / `_external/deploy/docker/Dockerfile` |
   | `base_image` | 传入的 `BASE_IMAGE` build arg（仅在 Dockerfile 声明 `ARG BASE_IMAGE` 时有效） | `dqzboy/mirror-hub:latest` |
-  | `build_args` | 额外 build args，每行一个 `KEY=VALUE`（可选） | `PB_VERSION=0.40.6` |
-  | `release_tag` | 额外 release tag，设置时同时更新 `latest`（可选） | `0.40.6` |
+  | `build_args` | 额外 build args，每行一个 `KEY=VALUE`（可选） | `PB_VERSION=0.43.1` |
+  | `release_tag` | 额外 release tag，设置时同时更新 `latest`（可选） | `0.43.1` |
   | `tag_prefix` | 用于从 tag 提取语义版本的前缀 | `mirror-hub/` |
   | `platforms` | 目标平台 | `linux/amd64,linux/arm64` |
   | `source_repo` | 外部源码仓库（可选） | `TencentCloud/Octop` |
@@ -209,7 +209,7 @@ API 异常时保守触发构建（不漏发）。上游无 tag 时跳过。
 
 ### 6.6 PocketBase release 定时触发
 
-`pocketbase.yml` 每天 UTC 00:17 通过 GitHub Releases API 获取最新正式版本，并查询 Docker Hub 对应版本 tag。tag 不存在才构建；已存在则跳过；API 异常时保守触发构建。手动触发可通过 `pocketbase_version` 指定版本，留空则使用最新 release。
+`pocketbase.yml` 每天 UTC 00:17 通过 `https://ganigeorgiev.com/meta/pocketbase/pocketbase/releases.atom` Atom feed 获取默认频道最新正式版本，并查询 Docker Hub 对应版本 tag。tag 不存在才构建；已存在则跳过；API 异常时保守触发构建。手动触发可通过 `pocketbase_version` 指定版本，留空则使用最新 release。
 
 该镜像使用本仓库 Dockerfile（模式 A），但构建内容来自上游预编译二进制，不需要 checkout 外部源码。版本通过共享工作流的 `build_args` 传入 `PB_VERSION`，并通过 `release_tag` 生成版本 tag 和更新 `latest`。
 
