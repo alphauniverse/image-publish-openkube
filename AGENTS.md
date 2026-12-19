@@ -108,7 +108,7 @@ jobs:
 
 Actions 固定完整 commit SHA，行尾注释保留主版本，Dependabot 配置在 `.github/dependabot.yml`。当前主版本：checkout v7、setup-qemu v4、setup-buildx v4、login-action v4、metadata-action v6、build-push-action v7。升级需验证 tag 与对应 commit。
 
-mirror-hub 使用官方 `registry:3.1.4` 固定 digest；PocketBase 使用 `alpine:3.23` 固定 digest。基础镜像更新应通过 PR 验证，不使用浮动 `latest`。
+mirror-hub 使用官方 `registry:3.1.4` 固定 digest；PocketBase 使用 `alpine:3.24` 固定 digest。基础镜像更新应通过 PR 验证，不使用浮动 `latest`。
 
 ### 6.3 多架构
 
