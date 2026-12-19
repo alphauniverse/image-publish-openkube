@@ -62,15 +62,19 @@ on:
         default: "_external"
 
 jobs:
-  build-and-push:
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 10
     concurrency:
       group: docker-publish-${{ inputs.image_repo }}
       cancel-in-progress: false
     permissions:
       contents: read
-
+    outputs:
+      skip: ${{ steps.release-check.outputs.skip }}
+      matrix: ${{ steps.platforms.outputs.matrix }}
+      tags: ${{ steps.export-meta.outputs.tags }}
+      labels: ${{ steps.export-meta.outputs.labels }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -147,11 +151,25 @@ jobs:
           fi
           echo "stable=$STABLE" >> "$GITHUB_OUTPUT"
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Generate build matrix
+        id: platforms
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          set -euo pipefail
+          ENTRIES=()
+          IFS=',' read -ra PLATFORM_LIST <<< "$PLATFORMS"
+          for PLATFORM in "${PLATFORM_LIST[@]}"; do
+            ARCH="${PLATFORM##*/}"
+            case "$PLATFORM" in
+              linux/amd64) RUNS_ON="ubuntu-latest"; QEMU="false" ;;
+              linux/arm64) RUNS_ON="ubuntu-24.04-arm"; QEMU="false" ;;
+              *) RUNS_ON="ubuntu-latest"; QEMU="true" ;;
+            esac
+            ENTRIES+=("{\"platform\":\"${PLATFORM}\",\"arch\":\"${ARCH}\",\"runs_on\":\"${RUNS_ON}\",\"qemu\":\"${QEMU}\"}")
+          done
+          MATRIX="$(IFS=,; echo "${ENTRIES[*]}")"
+          echo "matrix={\"include\":[${MATRIX}]}" >> "$GITHUB_OUTPUT"
 
       - name: Extract metadata
         id: meta
@@ -171,6 +189,22 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ steps.source.outputs.source_url || format('{0}/{1}', github.server_url, github.repository) }}
             org.opencontainers.image.revision=${{ steps.source.outputs.commit || github.sha }}
+
+      - name: Export metadata for downstream jobs
+        id: export-meta
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          LABELS: ${{ steps.meta.outputs.labels }}
+        run: |
+          set -euo pipefail
+          {
+            echo 'tags<<META_EOF'
+            echo "$TAGS"
+            echo 'META_EOF'
+            echo 'labels<<META_EOF'
+            echo "$LABELS"
+            echo 'META_EOF'
+          } >> "$GITHUB_OUTPUT"
 
       - name: Check immutable release tags
         id: release-check
@@ -216,25 +250,135 @@ jobs:
             esac
           done
 
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 90
+    concurrency:
+      group: docker-publish-${{ inputs.image_repo }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Checkout external source
+        if: ${{ inputs.source_repo != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ inputs.source_repo }}
+          ref: ${{ inputs.source_ref }}
+          path: ${{ inputs.source_path }}
+          persist-credentials: false
+
+      - name: Set up QEMU
+        if: matrix.qemu == 'true'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
       - name: Login to Docker Hub
-        if: steps.release-check.outputs.skip != 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push
-        if: steps.release-check.outputs.skip != 'true'
+      - name: Build and push by digest
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: ${{ inputs.context }}
           file: ${{ inputs.dockerfile }}
-          platforms: ${{ inputs.platforms }}
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ inputs.image_repo }}
-          cache-to: type=gha,scope=${{ inputs.image_repo }},mode=max
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ secrets.DOCKERHUB_USERNAME }}/${{ inputs.image_repo }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ inputs.image_repo }}-${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ inputs.image_repo }}-${{ matrix.arch }},mode=max
           build-args: |
             BASE_IMAGE=${{ inputs.base_image }}
             ${{ inputs.build_args }}
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs:
+      - prepare
+      - build
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: docker-publish-${{ inputs.image_repo }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/${{ inputs.image_repo }}
+      TAGS: ${{ needs.prepare.outputs.tags }}
+      LABELS: ${{ needs.prepare.outputs.labels }}
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: digests-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Create manifest list and push
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          set -euo pipefail
+          ARGS=()
+          while IFS= read -r TAG; do
+            if [ -n "$TAG" ]; then
+              ARGS+=(-t "$TAG")
+            fi
+          done <<< "$TAGS"
+          while IFS= read -r LABEL; do
+            if [ -n "$LABEL" ]; then
+              ARGS+=(--annotation "index:${LABEL}")
+            fi
+          done <<< "$LABELS"
+          SOURCES=()
+          for FILE in *; do
+            SOURCES+=("${IMAGE_NAME}@sha256:${FILE}")
+          done
+          echo "Tags: ${ARGS[*]}"
+          echo "Sources: ${SOURCES[*]}"
+          docker buildx imagetools create "${ARGS[@]}" "${SOURCES[@]}"
+
+      - name: Inspect image
+        run: |
+          set -euo pipefail
+          FIRST_TAG="$(echo "$TAGS" | head -n 1)"
+          docker buildx imagetools inspect "$FIRST_TAG"

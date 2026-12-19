@@ -90,7 +90,7 @@
 - mirror-hub 使用固定 digest 的官方 `registry:3.1.4`；PocketBase 使用固定 digest 的 Alpine。
 - PocketBase 下载 zip 后必须匹配同版本 `checksums.txt` 中的 SHA256。
 - checkout 不保留 GitHub 凭据，发布权限仅保留 `contents: read`。
-- GHA 构建缓存按 `image_repo` 隔离。
+- GHA 构建缓存按 `image_repo` 与架构隔离；各架构在原生 runner 构建（amd64 用 `ubuntu-latest`，arm64 用 `ubuntu-24.04-arm`），按 digest 推送后合并 manifest。
 - mirror-hub 默认关闭删除 API 和宽松 CORS；公网部署应按其 README 启用认证。
 
 ## 本地与 CI 验证

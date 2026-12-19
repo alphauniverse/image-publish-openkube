@@ -76,6 +76,6 @@ OCTOP_DEFAULT_PASSWORD='replace-with-a-strong-password' docker compose up -d
 
 ## 构建注意事项
 
-- Playwright Chromium 使多架构构建耗时较长；共享工作流设置 90 分钟超时，并按 `octop` 隔离 GHA 缓存。
-- arm64 兼容性由真实发布构建验证；若上游不兼容，可在 caller 临时改为 `linux/amd64`。
+- Playwright Chromium 使多架构构建耗时较长；共享工作流为每个架构设置 90 分钟超时，并按 `octop`-架构 隔离 GHA 缓存。
+- arm64 在 `ubuntu-24.04-arm` 原生构建，兼容性由真实发布构建验证；若上游不兼容，可在 caller 临时改为 `linux/amd64`。
 - 上游 Dockerfile 支持 `PIP_INDEX_URL`、`NPM_REGISTRY`、`APT_MIRROR`，可通过共享工作流的 `build_args` 按需传入。

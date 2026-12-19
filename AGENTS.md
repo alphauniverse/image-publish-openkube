@@ -106,13 +106,13 @@ jobs:
 
 ### 6.2 Actions 与基础镜像
 
-Actions 固定完整 commit SHA，行尾注释保留主版本，Dependabot 配置在 `.github/dependabot.yml`。当前主版本：checkout v7、setup-qemu v4、setup-buildx v4、login-action v4、metadata-action v6、build-push-action v7。升级需验证 tag 与对应 commit。
+Actions 固定完整 commit SHA，行尾注释保留主版本，Dependabot 配置在 `.github/dependabot.yml`。当前主版本：checkout v7、setup-qemu v4、setup-buildx v4、login-action v4、metadata-action v6、build-push-action v7、upload-artifact v4、download-artifact v4。升级需验证 tag 与对应 commit。
 
 mirror-hub 使用官方 `registry:3.1.4` 固定 digest；PocketBase 使用 `alpine:3.24` 固定 digest。基础镜像更新应通过 PR 验证，不使用浮动 `latest`。
 
 ### 6.3 多架构
 
-四个发布镜像默认 `linux/amd64,linux/arm64`。Octop 含 Playwright Chromium，arm64 由真实 CI 构建验证。`validate.yml` 为控制 PR 耗时，仅构建本地镜像的 amd64 版本。
+四个发布镜像默认 `linux/amd64,linux/arm64`。共享工作流将 `platforms` 拆成按架构并行的矩阵 job：amd64 在 `ubuntu-latest`、arm64 在 `ubuntu-24.04-arm`（公开仓库免费）原生构建，各架构按 digest 推送后由 merge job 用 `imagetools create` 合并 manifest 并统一打标签；未知架构回退 `ubuntu-latest` + QEMU。GHA 缓存按 `image_repo`-架构 隔离。Octop 含 Playwright Chromium，arm64 由真实 CI 构建验证。`validate.yml` 为控制 PR 耗时，仅构建本地镜像的 amd64 版本。
 
 ### 6.4 BASE_IMAGE build-arg 警告
 

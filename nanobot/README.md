@@ -74,6 +74,6 @@ gateway 监听 `127.0.0.1:18790`,WebUI 端口 `8765`,数据保存在 `nanobot-da
 ## 构建注意事项
 
 - 上游 Dockerfile 提供 `NANOBOT_CHANNELS`（默认 `whatsapp`）和 `NANOBOT_EXTRAS` build arg，可通过共享工作流的 `build_args` 按需传入。
-- WebUI 前端 `npm ci` 构建使多架构耗时中等；共享工作流设置 90 分钟超时，并按 `nanobot` 隔离 GHA 缓存。
-- arm64 兼容性由真实发布构建验证；若上游不兼容，可在 caller 临时改为 `linux/amd64`。
+- WebUI 前端 `npm ci` 构建使多架构耗时中等；共享工作流为每个架构设置 90 分钟超时，并按 `nanobot`-架构 隔离 GHA 缓存。
+- arm64 在 `ubuntu-24.04-arm` 原生构建，兼容性由真实发布构建验证；若上游不兼容，可在 caller 临时改为 `linux/amd64`。
 - 上游 Dockerfile 使用浮动基础镜像 tag(`node:24-bookworm-slim`、`ghcr.io/astral-sh/uv:python3.12-bookworm-slim`)，由上游维护；重建同版本需 `force_rebuild`。
