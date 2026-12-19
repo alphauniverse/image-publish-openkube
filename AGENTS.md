@@ -86,6 +86,7 @@ jobs:
 | Secret | `DOCKERHUB_USERNAME` | 镜像名前缀及 Docker Hub 登录 |
 | Secret | `DOCKERHUB_TOKEN` | Access Token 及发布查重 |
 | Variable | `OCTOP_REF` | 可选 Octop 固定 ref，默认 `main` |
+| Variable | `NANOBOT_REF` | 可选 nanobot 固定 ref，默认 `main` |
 
 ## 5. Tag 规则
 
@@ -111,7 +112,7 @@ mirror-hub 使用官方 `registry:3.1.4` 固定 digest；PocketBase 使用 `alpi
 
 ### 6.3 多架构
 
-三个发布镜像默认 `linux/amd64,linux/arm64`。Octop 含 Playwright Chromium，arm64 由真实 CI 构建验证。`validate.yml` 为控制 PR 耗时，仅构建本地镜像的 amd64 版本。
+四个发布镜像默认 `linux/amd64,linux/arm64`。Octop 含 Playwright Chromium，arm64 由真实 CI 构建验证。`validate.yml` 为控制 PR 耗时，仅构建本地镜像的 amd64 版本。
 
 ### 6.4 BASE_IMAGE build-arg 警告
 
@@ -142,7 +143,7 @@ git clone --depth 1 https://github.com/owner/repo.git _external
 docker build -t octop:test -f _external/deploy/docker/Dockerfile _external
 ```
 
-`validate.yml` 还执行 ShellCheck、hadolint、三个前缀的标签断言，以及 mirror-hub、PocketBase 的真实健康端点检查。
+`validate.yml` 还执行 ShellCheck、hadolint、四个前缀的标签断言，以及 mirror-hub、PocketBase 的真实健康端点检查。
 
 ## 8. 调试 CI
 

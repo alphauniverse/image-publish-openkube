@@ -12,9 +12,11 @@
 │       ├── docker-publish.yml  # 可复用发布工作流
 │       ├── validate.yml        # PR 静态检查、标签测试和容器冒烟测试
 │       ├── mirror-hub.yml
+│       ├── nanobot.yml
 │       ├── octop.yml
 │       └── pocketbase.yml
 ├── mirror-hub/                 # 官方 Registry + Docker Hub 代理配置
+├── nanobot/                    # 外部源码 HKUDS/nanobot 的构建说明
 ├── octop/                      # 外部源码 TencentCloud/Octop 的构建说明
 └── pocketbase/                 # 带 SHA256 校验的 PocketBase 二进制镜像
 ```
@@ -35,6 +37,7 @@
 | 名称 | 说明 | 示例 |
 |------|------|------|
 | `OCTOP_REF` | 可选的 Octop 上游 ref，优先级低于手动输入，未配置则为 `main` | `v1.0.3b12` |
+| `NANOBOT_REF` | 可选的 nanobot 上游 ref，优先级低于手动输入，未配置则为 `main` | `v0.5.1` |
 
 ## 新增镜像
 
@@ -77,7 +80,7 @@
 - PocketBase 普通 main push 只更新 `latest`、`main` 和 SHA 标签；定时或手动 release 才发布上游版本标签。
 - 外部镜像的 SHA 标签和 OCI `source`、`revision` 均指向上游源码；本仓库镜像使用本仓库 commit。
 - `release_tag`、上游版本和 Git release 版本视为不可变标签。已存在时默认跳过构建，Docker Hub 查询异常时发布失败。
-- 三个镜像的手动触发都提供 `force_rebuild`，只有显式启用才覆盖不可变标签。
+- 四个镜像的手动触发都提供 `force_rebuild`，只有显式启用才覆盖不可变标签。
 - 同一镜像的发布串行执行且不自动取消，避免并发覆盖 `latest` 或重复发布。
 - 预发布版本不更新 `latest`。
 
@@ -101,4 +104,4 @@ docker build -t mirror-hub:test -f mirror-hub/Dockerfile mirror-hub/
 docker build --build-arg PB_VERSION=0.43.1 -t pocketbase:test -f pocketbase/Dockerfile pocketbase/
 ```
 
-`validate.yml` 在相关 PR 上自动执行 actionlint、ShellCheck、hadolint、三个镜像前缀的标签生成断言，以及 mirror-hub、PocketBase 的 amd64 构建和真实健康端点检查。Octop 的多架构构建由发布工作流验证。
+`validate.yml` 在相关 PR 上自动执行 actionlint、ShellCheck、hadolint、四个镜像前缀的标签生成断言，以及 mirror-hub、PocketBase 的 amd64 构建和真实健康端点检查。Octop 与 nanobot 的多架构构建由发布工作流验证。

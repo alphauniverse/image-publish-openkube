@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/**"
       - "mirror-hub/**"
+      - "nanobot/**"
       - "octop/**"
       - "pocketbase/**"
   workflow_dispatch:
@@ -48,6 +49,8 @@ jobs:
         include:
           - prefix: mirror-hub/
             tag: mirror-hub/v1.2.3
+          - prefix: nanobot/
+            tag: nanobot/v1.2.3
           - prefix: octop/
             tag: octop/v1.2.3
           - prefix: pocketbase/

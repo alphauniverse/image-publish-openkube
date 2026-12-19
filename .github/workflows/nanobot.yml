@@ -1,0 +1,112 @@
+name: nanobot
+
+on:
+  schedule:
+    - cron: "47 * * * *"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/nanobot.yml"
+      - ".github/workflows/docker-publish.yml"
+    tags:
+      - "nanobot/v*"
+  workflow_dispatch:
+    inputs:
+      nanobot_ref:
+        description: "nanobot 源码 ref (tag/branch/commit)，留空则用 vars.NANOBOT_REF 或 main"
+        required: false
+        default: ""
+      force_rebuild:
+        description: "覆盖已存在的不可变版本标签"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  check-upstream:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+      upstream_tag: ${{ steps.detect.outputs.upstream_tag }}
+    steps:
+      - name: Detect upstream latest tag
+        id: detect
+        env:
+          UPSTREAM_REPOSITORY: HKUDS/nanobot
+        run: |
+          set -euo pipefail
+          TAGS="$(git ls-remote --tags --refs --sort=-v:refname \
+            "https://github.com/$UPSTREAM_REPOSITORY.git" "refs/tags/v*")"
+          LATEST_TAG=""
+          while IFS= read -r LINE; do
+            TAG="${LINE##*refs/tags/}"
+            if [[ "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([.-]?[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+              LATEST_TAG="$TAG"
+              break
+            fi
+          done <<< "$TAGS"
+
+          if [ -z "$LATEST_TAG" ]; then
+            echo "::warning::No version tags found in upstream, skipping build"
+            exit 0
+          fi
+
+          echo "Upstream latest tag: $LATEST_TAG"
+          echo "upstream_tag=$LATEST_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Check Docker Hub for existing tag
+        id: check
+        if: steps.detect.outputs.upstream_tag != ''
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          UPSTREAM_TAG: ${{ steps.detect.outputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+          TAG="${UPSTREAM_TAG#v}"
+          echo "Checking if tag $TAG exists on Docker Hub..."
+          HTTP_CODE="$(curl --silent --show-error \
+            --connect-timeout 10 --max-time 30 --retry 2 --retry-all-errors \
+            --output /dev/null --write-out "%{http_code}" \
+            -u "$DOCKERHUB_USERNAME:$DOCKERHUB_TOKEN" \
+            "https://hub.docker.com/v2/repositories/$DOCKERHUB_USERNAME/nanobot/tags/$TAG/")"
+
+          echo "Docker Hub API response: $HTTP_CODE"
+          if [ "$HTTP_CODE" = "404" ]; then
+            echo "Tag $TAG not found on Docker Hub, will build"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          elif [ "$HTTP_CODE" = "200" ]; then
+            echo "Tag $TAG already exists on Docker Hub, skipping build"
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Unexpected Docker Hub API response: $HTTP_CODE, proceeding with build"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  call-docker-publish:
+    needs: check-upstream
+    if: |
+      always() && (
+        (github.event_name == 'schedule' && needs.check-upstream.outputs.should_build == 'true') ||
+        github.event_name == 'push' ||
+        github.event_name == 'workflow_dispatch'
+      )
+    permissions:
+      contents: read
+    uses: ./.github/workflows/docker-publish.yml
+    with:
+      image_repo: nanobot
+      context: _external
+      dockerfile: _external/Dockerfile
+      platforms: linux/amd64,linux/arm64
+      tag_prefix: nanobot/
+      source_repo: HKUDS/nanobot
+      source_ref: ${{ github.event_name == 'schedule' && needs.check-upstream.outputs.upstream_tag || inputs.nanobot_ref || vars.NANOBOT_REF || 'main' }}
+      source_path: _external
+      force_rebuild: ${{ inputs.force_rebuild || false }}
+    secrets: inherit
