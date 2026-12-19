@@ -39,6 +39,15 @@ curl --fail http://localhost:5000/v2/
 docker pull localhost:5000/library/alpine:3.23
 ```
 
+## Docker Compose
+
+本目录提供基于发布镜像 `openkube/mirror-hub` 的 `docker-compose.yml`，含公网 htpasswd 认证的注释示例：
+
+```bash
+cd mirror-hub
+docker compose up -d
+```
+
 ## 配置项
 
 | 配置项 | 值 | 说明 |

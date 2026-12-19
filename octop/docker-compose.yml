@@ -1,0 +1,32 @@
+# Octop(基于 openkube/octop 发布镜像,上游 TencentCloud/Octop)
+#
+# 快速启动:
+#   docker compose up -d
+# 健康检查:
+#   curl --fail http://localhost:8088/api/health
+#
+# 数据目录 /data/.octop 包含 SQLite、secrets、agents 工作区、日志和 venv,
+# 必须持久化。首次启动后请立即登录修改默认密码。
+
+services:
+  octop:
+    image: openkube/octop:latest
+    container_name: octop
+    restart: unless-stopped
+    ports:
+      - "8088:8088"
+    volumes:
+      - octop-data:/data/.octop
+    environment:
+      # 使 ~/.octop 落入数据卷
+      HOME: /data
+      # 首次启动管理员账号;部署时必须修改默认密码
+      OCTOP_ADMIN_USERNAME: ${OCTOP_ADMIN_USERNAME:-admin}
+      OCTOP_DEFAULT_PASSWORD: ${OCTOP_DEFAULT_PASSWORD:?请通过环境变量或 .env 设置 OCTOP_DEFAULT_PASSWORD}
+      OCTOP_ADMIN_DISPLAY_NAME: ${OCTOP_ADMIN_DISPLAY_NAME:-Admin}
+      # HTTP 端口(如修改需同步调整 ports 映射)
+      OCTOP_PORT: "8088"
+      OCTOP_LOG_LEVEL: ${OCTOP_LOG_LEVEL:-info}
+
+volumes:
+  octop-data:

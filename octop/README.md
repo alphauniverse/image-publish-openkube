@@ -52,6 +52,15 @@ docker run -d --name octop \
 curl --fail http://localhost:8088/api/health
 ```
 
+## Docker Compose
+
+本目录提供基于发布镜像 `openkube/octop` 的 `docker-compose.yml`（默认通过环境变量强制设置 `OCTOP_DEFAULT_PASSWORD`):
+
+```bash
+cd octop
+OCTOP_DEFAULT_PASSWORD='replace-with-a-strong-password' docker compose up -d
+```
+
 ## 运行配置
 
 | 变量 | 默认值 | 说明 |

@@ -1,0 +1,40 @@
+# Docker Hub 代理缓存 Registry(基于 openkube/mirror-hub 发布镜像)
+#
+# 快速启动:
+#   docker compose up -d
+#   docker pull localhost:5000/library/alpine:3.24
+#
+# 镜像内置 /v2/ HEALTHCHECK 与固定 digest 的官方 registry:3.1.4,
+# 配置文件固化在镜像内(/etc/distribution/config.yml),默认:
+#   - 上游 https://registry-1.docker.io
+#   - 关闭删除 API(storage.delete.enabled=false)
+#   - 自动清理 7 天前的上传分块
+#   - 未启用认证,仅适合受信网络
+
+services:
+  mirror-hub:
+    image: openkube/mirror-hub:latest
+    container_name: mirror-hub
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    volumes:
+      # Registry 存储(blobs 缓存),必须持久化
+      - registry-data:/var/lib/registry
+    # ---- 公网部署:启用 htpasswd 认证(取消注释)----
+    # 1. 生成密码文件(替换为独立强密码):
+    #    docker run --rm -v "$PWD:/auth" httpd:2.4-alpine \
+    #      htpasswd -Bbc /auth/htpasswd admin 'replace-with-a-strong-password'
+    # 2. 挂载并开启认证:
+    # volumes:
+    #   - registry-data:/var/lib/registry
+    #   - ./htpasswd:/etc/secrets/htpasswd:ro
+    # environment:
+    #   REGISTRY_AUTH_HTPASSWD_REALM: basic-realm
+    #   REGISTRY_AUTH_HTPASSWD_PATH: /etc/secrets/htpasswd
+    # ---- 反向代理/TLS ----
+    # 公网暴露建议放在终止 TLS 的反向代理之后;config.yml 已开启
+    # http.relativeurls,配合 X-Forwarded-* 头即可。
+
+volumes:
+  registry-data:

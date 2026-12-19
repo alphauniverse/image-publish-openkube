@@ -55,6 +55,16 @@ docker exec -it pocketbase \
   /pb/pocketbase superuser create EMAIL PASS
 ```
 
+## Docker Compose
+
+本目录提供基于发布镜像 `openkube/pocketbase` 的 `docker-compose.yml`:
+
+```bash
+cd pocketbase
+docker compose up -d
+docker compose exec pocketbase /pb/pocketbase superuser create EMAIL PASS
+```
+
 ## 自定义迁移和 Hooks
 
 将 `pb_migrations` 或 `pb_hooks` 放入 `pocketbase/`，并在 Dockerfile 的 `WORKDIR /pb` 前添加：

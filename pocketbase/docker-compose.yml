@@ -1,0 +1,32 @@
+# PocketBase(基于 openkube/pocketbase 发布镜像)
+#
+# 快速启动:
+#   docker compose up -d
+# 健康检查:
+#   curl --fail http://localhost:8080/api/health
+# 管理界面:
+#   http://localhost:8080/_/
+# 首次创建超级用户:
+#   docker compose exec pocketbase /pb/pocketbase superuser create EMAIL PASS
+#
+# 非 root 用户运行,启动命令为 /pb/pocketbase serve --http=0.0.0.0:8080,
+# 内置 /api/health HEALTHCHECK。
+
+services:
+  pocketbase:
+    image: openkube/pocketbase:latest
+    container_name: pocketbase
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      # 数据库、上传文件与配置;必须持久化并定期备份
+      # 备份前先停止容器(docker compose stop),或使用管理界面 Backups
+      - pocketbase-data:/pb/pb_data
+    # ---- 生产部署建议 ----
+    # - 置于反向代理之后,并正确传递真实客户端 IP 的代理请求头
+    # - 公网部署按官方文档配置 SMTP、超级用户 MFA 和限流
+    # - 自定义 pb_migrations / pb_hooks 需自行构建镜像,参考 pocketbase/README.md
+
+volumes:
+  pocketbase-data:

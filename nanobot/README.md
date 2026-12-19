@@ -49,6 +49,18 @@ docker run -d --name nanobot \
   nanobot:test gateway
 ```
 
+## Docker Compose
+
+本目录提供基于发布镜像 `openkube/nanobot` 的 `docker-compose.yml`（改编自上游，bind mount 改为命名卷）：
+
+```bash
+cd nanobot
+docker compose up -d          # gateway + WebUI
+docker compose --profile cli run --rm nanobot-cli   # 一次性 CLI
+```
+
+gateway 监听 `127.0.0.1:18790`,WebUI 端口 `8765`,数据保存在 `nanobot-data` 命名卷。公网部署时设置 `NANOBOT_WEB_TOKEN`。
+
 ## 运行配置
 
 | 变量 | 默认值 | 说明 |
