@@ -65,16 +65,17 @@ jobs:
   prepare:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    concurrency:
-      group: docker-publish-${{ inputs.image_repo }}
-      cancel-in-progress: false
     permissions:
       contents: read
     outputs:
       skip: ${{ steps.release-check.outputs.skip }}
       matrix: ${{ steps.platforms.outputs.matrix }}
-      tags: ${{ steps.export-meta.outputs.tags }}
-      labels: ${{ steps.export-meta.outputs.labels }}
+      source_commit: ${{ steps.source.outputs.commit }}
+      source_short_commit: ${{ steps.source.outputs.short_commit }}
+      source_version_tag: ${{ steps.source.outputs.version_tag }}
+      source_stable: ${{ steps.source.outputs.stable }}
+      source_url: ${{ steps.source.outputs.source_url }}
+      release_stable: ${{ steps.release.outputs.stable }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -190,22 +191,6 @@ jobs:
             org.opencontainers.image.source=${{ steps.source.outputs.source_url || format('{0}/{1}', github.server_url, github.repository) }}
             org.opencontainers.image.revision=${{ steps.source.outputs.commit || github.sha }}
 
-      - name: Export metadata for downstream jobs
-        id: export-meta
-        env:
-          TAGS: ${{ steps.meta.outputs.tags }}
-          LABELS: ${{ steps.meta.outputs.labels }}
-        run: |
-          set -euo pipefail
-          {
-            echo 'tags<<META_EOF'
-            echo "$TAGS"
-            echo 'META_EOF'
-            echo 'labels<<META_EOF'
-            echo "$LABELS"
-            echo 'META_EOF'
-          } >> "$GITHUB_OUTPUT"
-
       - name: Check immutable release tags
         id: release-check
         env:
@@ -258,9 +243,6 @@ jobs:
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 90
-    concurrency:
-      group: docker-publish-${{ inputs.image_repo }}
-      cancel-in-progress: false
     permissions:
       contents: read
     steps:
@@ -328,15 +310,8 @@ jobs:
     if: needs.prepare.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    concurrency:
-      group: docker-publish-${{ inputs.image_repo }}
-      cancel-in-progress: false
     permissions:
       contents: read
-    env:
-      IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/${{ inputs.image_repo }}
-      TAGS: ${{ needs.prepare.outputs.tags }}
-      LABELS: ${{ needs.prepare.outputs.labels }}
     steps:
       - name: Download digests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -344,6 +319,25 @@ jobs:
           pattern: digests-*
           path: ${{ runner.temp }}/digests
           merge-multiple: true
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/${{ inputs.image_repo }}
+          tags: |
+            type=raw,value=latest,enable=${{ (github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && needs.prepare.outputs.source_stable != 'false' && needs.prepare.outputs.release_stable != 'false' }}
+            type=ref,event=branch
+            type=semver,pattern={{version}},match=^${{ inputs.tag_prefix }}v(.*)$
+            type=semver,pattern={{major}}.{{minor}},match=^${{ inputs.tag_prefix }}v(.*)$
+            type=sha,format=short,enable=${{ inputs.source_repo == '' }}
+            type=raw,value=${{ inputs.release_tag }},enable=${{ inputs.release_tag != '' }}
+            type=raw,value=latest,enable=${{ needs.prepare.outputs.release_stable == 'true' }}
+            type=raw,value=${{ needs.prepare.outputs.source_version_tag }},enable=${{ github.event_name != 'push' && needs.prepare.outputs.source_version_tag != '' }}
+            type=raw,value=src-${{ needs.prepare.outputs.source_short_commit }},enable=${{ inputs.source_repo != '' }}
+          labels: |
+            org.opencontainers.image.source=${{ needs.prepare.outputs.source_url || format('{0}/{1}', github.server_url, github.repository) }}
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.source_commit || github.sha }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -356,6 +350,10 @@ jobs:
 
       - name: Create manifest list and push
         working-directory: ${{ runner.temp }}/digests
+        env:
+          IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/${{ inputs.image_repo }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          LABELS: ${{ steps.meta.outputs.labels }}
         run: |
           set -euo pipefail
           ARGS=()
@@ -378,6 +376,8 @@ jobs:
           docker buildx imagetools create "${ARGS[@]}" "${SOURCES[@]}"
 
       - name: Inspect image
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           set -euo pipefail
           FIRST_TAG="$(echo "$TAGS" | head -n 1)"

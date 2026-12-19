@@ -18,6 +18,10 @@ on:
         type: boolean
         default: false
 
+concurrency:
+  group: docker-publish-mirror-hub
+  cancel-in-progress: false
+
 jobs:
   call-docker-publish:
     permissions:

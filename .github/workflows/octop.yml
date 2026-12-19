@@ -23,6 +23,10 @@ on:
         type: boolean
         default: false
 
+concurrency:
+  group: docker-publish-octop
+  cancel-in-progress: false
+
 jobs:
   check-upstream:
     if: github.event_name == 'schedule'

@@ -27,13 +27,14 @@
 
 镜像名在共享工作流内部拼接为 `${{ secrets.DOCKERHUB_USERNAME }}/${{ inputs.image_repo }}`。caller 的 `with` 不能引用 `secrets`。
 
-发布前检查 `release_tag`、非 push 事件的上游版本及 Git release 版本。已存在则跳过，查询异常则失败；`force_rebuild: true` 才绕过。相同 `image_repo` 通过 concurrency 串行发布，`cancel-in-progress: false`。
+发布前检查 `release_tag`、非 push 事件的上游版本及 Git release 版本。已存在则跳过，查询异常则失败；`force_rebuild: true` 才绕过。串行发布（`cancel-in-progress: false`）由 caller 工作流级 concurrency（`docker-publish-<image>`）保证；可复用工作流内部不设 job 级 concurrency，否则矩阵腿共享同组会互相取消。
 
 外部源码只有在 ref 符合版本格式时才生成去 `v` 的版本标签，且 push 事件不发布该版本标签。branch/commit 只生成 `src-<short-sha>`。外部镜像 OCI `source`、`revision` 指向上游。
 
 ### 2.2 Caller
 
 - 文件为 `.github/workflows/<image>.yml`，负责触发条件、上游版本解析和传参。
+- 顶层必须有 `concurrency: { group: docker-publish-<image>, cancel-in-progress: false }` 保证串行发布。
 - 权限仅需 `contents: read`；Docker Hub 登录不使用 `packages: write`。
 - 通过 `secrets: inherit` 共享 `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`。
 - 手动输入提供 `force_rebuild`，传值为 `${{ inputs.force_rebuild || false }}`。
@@ -59,6 +60,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: docker-publish-<image>
+  cancel-in-progress: false
 
 jobs:
   build:
