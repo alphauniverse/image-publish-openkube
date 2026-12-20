@@ -2,7 +2,7 @@ name: nanobot
 
 on:
   schedule:
-    - cron: "47 * * * *"
+    - cron: "47 3,15 * * *"
   push:
     branches:
       - main
